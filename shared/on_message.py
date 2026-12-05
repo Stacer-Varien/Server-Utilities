@@ -1,75 +1,98 @@
-from discord import HTTPException, Message, PartialEmoji, TextChannel
+import logging
+
+from discord import HTTPException, Message, NotFound, PartialEmoji, TextChannel
 from discord.ext.commands import Cog, Bot
-from assets.functions import AutoMod
-from config import vhf
+
+from assets.media import (
+    HEART_EMOJI_ID,
+    HEART_EMOJI_NAME,
+    MEDIA_CATEGORY_IDS,
+    MEDIA_EXCLUDED_CHANNEL_IDS,
+    PUBLISH_CHANNEL_IDS,
+    media_parent,
+)
+from assets.moderation import AutoMod
+from config import orleans, vhf
+
+logger = logging.getLogger(__name__)
 
 
 class OnMessageCog(Cog):
-    CATEGORY_IDS = {
-        1054090810800472154,
-        985976523607650415,
-        1194627560294842399,
-        1194629375207952505,
-        1165684137735241840,
-        1194632735453630565,
-    }
-    EXCLUDED_CHANNEL_IDS = {
-        1194722939342426306,
-        1194723009563476089,
-        1181566295540518992,
-    }
-    PUBLISH_CHANNEL_IDS = {
-        1115726593457926294,
-        1003589695910973480,
-        1110173625778196581,
-        1054091901852209252,
-        1054091728816181328,
-        1054091953433747539,
-        1082393894190321835,
-        1179067756918882386,
-    }
+    CATEGORY_IDS = MEDIA_CATEGORY_IDS
+    EXCLUDED_CHANNEL_IDS = MEDIA_EXCLUDED_CHANNEL_IDS
+    PUBLISH_CHANNEL_IDS = PUBLISH_CHANNEL_IDS
 
     def __init__(self, bot: Bot):
         self.bot = bot
 
     @Cog.listener()
     async def on_message(self, message: Message):
-        if message.author.bot:
+        if (
+            message.author.bot
+            or message.guild is None
+            or message.guild.id not in {orleans, vhf}
+        ):
             return
 
         if await AutoMod(self.bot, message).process_automod():
             return
 
-        if message.guild is None or message.guild.id != vhf:
+        if message.guild.id != vhf or media_parent(message.channel) is None:
+            return
+        if not message.attachments:
             return
 
-        category_id = getattr(message.channel, "category_id", None)
-        parent = getattr(message.channel, "parent", None)
-        if category_id is None and parent is not None:
-            category_id = getattr(parent, "category_id", None)
+        try:
+            await message.add_reaction(
+                PartialEmoji(name=HEART_EMOJI_NAME, id=HEART_EMOJI_ID)
+            )
+        except HTTPException as error:
+            logger.warning(
+                "Could not react to media message guild=%s channel=%s message=%s status=%s",
+                message.guild.id, message.channel.id, message.id, error.status,
+            )
 
-        if category_id not in self.CATEGORY_IDS:
-            return
-        if message.channel.id in self.EXCLUDED_CHANNEL_IDS:
-            return
-
-        if message.attachments:
+        if (
+            message.channel.id in self.PUBLISH_CHANNEL_IDS
+            and isinstance(message.channel, TextChannel)
+            and message.channel.is_news()
+        ):
             try:
-                await message.add_reaction(
-                    PartialEmoji(name="mhxaLove", id=1174261737697050625)
+                await message.publish()
+            except HTTPException as error:
+                logger.warning(
+                    "Could not publish media message guild=%s channel=%s message=%s status=%s",
+                    message.guild.id, message.channel.id, message.id, error.status,
                 )
-            except HTTPException:
-                pass
 
-            if message.channel.id in self.PUBLISH_CHANNEL_IDS:
-                if (
-                    isinstance(message.channel, TextChannel)
-                    and message.channel.is_news()
-                ):
-                    try:
-                        await message.publish()
-                    except HTTPException:
-                        pass
+    @Cog.listener()
+    async def on_raw_message_edit(self, payload):
+        # Raw events also cover uncached messages. Listening only here avoids
+        # processing the same edit through both raw and cached edit events.
+        if payload.guild_id not in {orleans, vhf}:
+            return
+        if not {"content", "attachments"}.intersection(payload.data):
+            return
+        try:
+            channel = self.bot.get_channel(payload.channel_id)
+            if channel is None:
+                channel = await self.bot.fetch_channel(payload.channel_id)
+            message = await channel.fetch_message(payload.message_id)
+        except NotFound:
+            return
+        except HTTPException as error:
+            logger.warning(
+                "Could not moderate edited message guild=%s channel=%s message=%s status=%s",
+                payload.guild_id, payload.channel_id, payload.message_id, error.status,
+            )
+            return
+
+        if (
+            not message.author.bot
+            and message.guild is not None
+            and message.guild.id in {orleans, vhf}
+        ):
+            await AutoMod(self.bot, message).process_automod()
 
 
 async def setup(bot: Bot):

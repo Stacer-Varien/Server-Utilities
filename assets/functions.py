@@ -1,5 +1,5 @@
-import re
 from typing import Optional
+from sqlite3 import Error as DatabaseError
 
 from discord import (
     HTTPException,
@@ -7,89 +7,12 @@ from discord import (
     Message,
 )
 from discord.ext.commands import Bot
+from assets.moderation import AutoMod
 from config import db
 
 
-class AutoMod:
-    INVITE_PATTERN = re.compile(
-        r"(?:https?://)?(?:discord\.gg|discord\.com/invite)/[A-Za-z0-9-]+",
-        re.IGNORECASE,
-    )
-
-    def __init__(self, bot: Bot, message: Message):
-        self.bot = bot
-        self.message = message
-
-    async def process_automod(self) -> bool:
-        if self.message.guild is None:
-            return False
-
-        content = self.message.content
-        channel_id = self.message.channel.id
-
-        invite_urls = [
-            match.group(0)
-            if match.group(0).lower().startswith(("http://", "https://"))
-            else f"https://{match.group(0)}"
-            for match in self.INVITE_PATTERN.finditer(content)
-        ]
-        if invite_urls:
-            for invite_url in invite_urls:
-                if await self.check_invite(invite_url, check_blacklist=True):
-                    return True
-
-            if channel_id not in [
-                925790259160166460,
-                1040380792406298645,
-                1101129617017950288,
-                1003576509858058290,
-                1086733654476197978,
-            ]:
-                return await self.handle_advertising()
-
-        if self.message.channel.id == 1041309643449827360:
-            if not self.message.attachments:
-                return await self.delete_message()
-
-        return False
-
-    async def delete_message(self) -> bool:
-        try:
-            await self.message.delete()
-        except HTTPException:
-            return False
-        return True
-
-    async def handle_advertising(self) -> bool:
-        return await self.delete_message()
-
-    async def check_invite(self, invite_url: str, check_blacklist=False) -> bool:
-        try:
-            invite = await self.bot.fetch_invite(invite_url)
-
-            if (
-                check_blacklist
-                and invite.guild
-                and invite.guild.id in self.get_blacklisted_servers
-            ):
-                return await self.handle_blacklisted_server()
-
-        except HTTPException:
-            pass
-
-        return False
-
-    async def handle_blacklisted_server(self) -> bool:
-        return await self.delete_message()
-
-    @property
-    def get_blacklisted_servers(self):
-        return [
-            record[0]
-            for record in db.execute(
-                "SELECT server_id FROM blacklistedServersData"
-            ).fetchall()
-        ]
+class VerificationRoleError(RuntimeError):
+    """An actionable failure before or during a verification role change."""
 
 
 class Verification:
@@ -97,15 +20,16 @@ class Verification:
     MEMBER_ROLE_ID = 974760599487647815
     UNTRUSTED_ROLE_ID = 974760534102650950
 
-    def __init__(self) -> None:
-        pass
-
     async def add_request(self, member: Member, message: Message) -> bool:
-        cursor = db.execute(
-            "INSERT OR IGNORE INTO verificationLog (user, message_id) VALUES (?, ?)",
-            (member.id, message.id),
-        )
-        db.commit()
+        try:
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO verificationLog (user, message_id) VALUES (?, ?)",
+                (member.id, message.id),
+            )
+            db.commit()
+        except DatabaseError:
+            db.rollback()
+            raise
         return cursor.rowcount == 1
 
     def get_request_member(self, message: Message) -> Optional[Member]:
@@ -130,10 +54,13 @@ class Verification:
         return data is not None
 
     def has_request_for_member(self, member: Member) -> bool:
+        return self.get_request_message_id(member) is not None
+
+    def get_request_message_id(self, member: Member) -> Optional[int]:
         data = db.execute(
-            "SELECT 1 FROM verificationLog WHERE user = ?", (member.id,)
+            "SELECT message_id FROM verificationLog WHERE user = ?", (member.id,)
         ).fetchone()
-        return data is not None
+        return data[0] if data else None
 
     def is_verified(self, member: Member) -> bool:
         verify_role = member.guild.get_role(self.VERIFY_ROLE_ID)
@@ -142,31 +69,46 @@ class Verification:
     def check(self, message: Message) -> bool:
         return self.has_request_for_message(message)
 
+    def preflight_roles(self, member: Member, roles):
+        bot_member = member.guild.me
+        if bot_member is None or not bot_member.guild_permissions.manage_roles:
+            raise VerificationRoleError("The bot needs the Manage Roles permission.")
+        for role in roles:
+            if role is None:
+                raise VerificationRoleError("A configured verification role is missing.")
+            if role.is_default() or role.managed or role >= bot_member.top_role:
+                raise VerificationRoleError(
+                    f"The bot cannot manage the configured role {role.name}. "
+                    "Check its role hierarchy and whether the role is managed."
+                )
+
     async def approve(self, message: Message, member: Optional[Member] = None):
         member = member or self.get_request_member(message)
         if not member:
-            return
+            raise VerificationRoleError("The member is no longer in the server.")
 
         verify_role = member.guild.get_role(self.VERIFY_ROLE_ID)
         member_role = member.guild.get_role(self.MEMBER_ROLE_ID)
         untrusted = member.guild.get_role(self.UNTRUSTED_ROLE_ID)
 
-        if verify_role is None:
-            raise RuntimeError("The configured verification role does not exist.")
-
-        if member_role is None:
-            raise RuntimeError("The configured member role does not exist.")
-
-        await member.add_roles(
-            verify_role,
-            member_role,
-            reason="Successfully verified",
-        )
-
+        roles = [verify_role, member_role]
         if untrusted and untrusted in member.roles:
-            await member.remove_roles(
-                untrusted, reason="Successful forced verification"
+            roles.append(untrusted)
+        self.preflight_roles(member, roles)
+
+        try:
+            await member.add_roles(
+                verify_role, member_role, reason="Successfully verified"
             )
+            if untrusted and untrusted in member.roles:
+                await member.remove_roles(
+                    untrusted, reason="Successful forced verification"
+                )
+        except HTTPException as error:
+            raise VerificationRoleError(
+                "The role update failed. Some roles may have changed; "
+                "the verification request is still pending. Check the member's roles and retry."
+            ) from error
 
         self.remove_request(message)
 
@@ -174,31 +116,56 @@ class Verification:
         self.remove_request(message)
 
     def remove_request(self, message: Message):
-        db.execute(
-            "DELETE FROM verificationLog WHERE message_id = ?",
-            (message.id,),
-        )
-        db.commit()
+        self.remove_request_id(message.id)
+
+    def remove_request_id(self, message_id: int):
+        try:
+            db.execute(
+                "DELETE FROM verificationLog WHERE message_id = ?",
+                (message_id,),
+            )
+            db.commit()
+        except DatabaseError:
+            db.rollback()
+            raise
 
     async def force(self, member: Member) -> bool:
         untrusted = member.guild.get_role(self.UNTRUSTED_ROLE_ID)
         if not untrusted:
             return False
 
+        self.preflight_roles(member, [untrusted])
         bot_member = member.guild.me
+        if member.id == member.guild.owner_id or member.top_role >= bot_member.top_role:
+            raise VerificationRoleError(
+                "The bot cannot safely force verification for the server owner or "
+                "a member whose highest role is at or above its own."
+            )
         removable_roles = [
             role
             for role in member.roles
             if not role.is_default()
+            and not role.managed
             and role.id != untrusted.id
             and bot_member is not None
             and role < bot_member.top_role
         ]
+        try:
+            await member.add_roles(untrusted, reason="Force verification")
+        except HTTPException as error:
+            raise VerificationRoleError(
+                "The untrusted role could not be added. No other roles were removed."
+            ) from error
         if removable_roles:
-            await member.remove_roles(
-                *removable_roles, reason="Removed due to forced verification"
-            )
-        await member.add_roles(untrusted, reason="Force verification")
+            try:
+                await member.remove_roles(
+                    *removable_roles, reason="Removed due to forced verification"
+                )
+            except HTTPException as error:
+                raise VerificationRoleError(
+                    "The untrusted role was added, but some other roles could not be "
+                    "removed. Restriction may be incomplete; check this member's roles."
+                ) from error
         return True
 
 

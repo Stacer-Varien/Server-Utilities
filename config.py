@@ -10,7 +10,13 @@ load_dotenv(BASE_DIR / ".env")
 
 TOKEN = getenv("DISCORD_TOKEN") or getenv("token")
 
-DATABASE_PATH = Path(getenv("SERVER_UTILITIES_DB_PATH") or BASE_DIR / "database.db")
+DATABASE_PATH = Path(
+    getenv("SERVER_UTILITIES_DB_PATH") or BASE_DIR / "database.db"
+).expanduser()
+if not DATABASE_PATH.is_absolute():
+    DATABASE_PATH = BASE_DIR / DATABASE_PATH
+DATABASE_PATH = DATABASE_PATH.resolve()
+DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
 db = connect(DATABASE_PATH, check_same_thread=True)
 db.execute("PRAGMA foreign_keys = ON")
 db.executescript(

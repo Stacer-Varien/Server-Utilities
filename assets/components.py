@@ -22,9 +22,10 @@ class Confirmation(ui.View):
         self.stop()
 
     async def interaction_check(self, ctx: Interaction) -> bool:
-        if self.author is None:
+        if self.author is None or ctx.user.id == self.author.id:
             return True
-        return ctx.user.id == self.author.id
+        await ctx.response.send_message("These buttons belong to another user.", ephemeral=True)
+        return False
 
 
 class YesNoButtons(ui.View):
@@ -48,6 +49,7 @@ class YesNoButtons(ui.View):
         self.stop()
 
     async def interaction_check(self, ctx: Interaction) -> bool:
-        if self.author is None:
+        if self.author is None or ctx.user.id == self.author.id:
             return True
-        return ctx.user.id == self.author.id
+        await ctx.response.send_message("These buttons belong to another user.", ephemeral=True)
+        return False

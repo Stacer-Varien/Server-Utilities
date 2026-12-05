@@ -1,7 +1,12 @@
 from os import execv
+from contextlib import closing
+from pathlib import Path
+from sqlite3 import connect, Error as SQLiteError
 from sys import executable, argv
+from tempfile import TemporaryDirectory
 from typing import Literal, Optional
 import asyncio
+import logging
 
 from discord import Embed, File, Activity, Object, ActivityType, HTTPException
 from discord.ext.commands import (
@@ -15,7 +20,9 @@ from discord.ext.commands import (
     command,
 )
 
-from config import DATABASE_PATH
+from config import DATABASE_PATH, db
+
+logger = logging.getLogger(__name__)
 
 
 def restart_bot():
@@ -108,17 +115,28 @@ class OwnerCog(Cog):
     @is_owner()
     async def senddb(self, ctx: Context):
         try:
-            with DATABASE_PATH.open("rb") as file:
+            with TemporaryDirectory(prefix="server-utilities-backup-") as directory:
+                snapshot_path = Path(directory) / "database.db"
+                with closing(connect(snapshot_path)) as snapshot:
+                    db.backup(snapshot)
+
+                attachment = File(snapshot_path, filename=DATABASE_PATH.name)
                 try:
-                    await ctx.author.send(file=File(file))
-                except HTTPException:
-                    content = """
-# ERROR!
-## Failed to send database! 
-Make sure private messages between **me and you are opened** or check the server if the database exists"""
-                    await ctx.send(content, delete_after=10)
-        except FileNotFoundError:
-            await ctx.send("Database file not found.", delete_after=10)
+                    await ctx.author.send(file=attachment)
+                finally:
+                    attachment.close()
+        except HTTPException:
+            await ctx.send(
+                "Could not send the database backup. Please temporarily enable DMs "
+                "from this server and try again.",
+                delete_after=10,
+            )
+        except (OSError, SQLiteError):
+            logger.exception("Could not create or clean up the database backup")
+            await ctx.send(
+                "Could not create the database backup. The error was logged.",
+                delete_after=10,
+            )
 
 
 async def setup(bot: Bot):

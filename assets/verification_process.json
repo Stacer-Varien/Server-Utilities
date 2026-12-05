@@ -19,22 +19,18 @@
                     "value": "Your ID book/card, leaner's/driver's license, or passport\nA piece of paper\nPen"
                 },
                 {
-                    "name": "Verified in Another Server",
-                    "value": "If verified in a partnered server, skip by providing proof."
-                },
-                {
                     "name": "What happens if verification fails?",
                     "value": "In case of issues such as revealing all personal information, blurry images, etc, you'll be asked to re-verify."
                 },
                 {
                     "name": "Data Handling",
-                    "value": "The staff review message is deleted after an outcome. You should also delete your own DM uploads after receiving the result."
+                    "value": "Copies of your images are sent to the private staff review channel and deleted after an outcome. You can delete your original DM uploads once the bot confirms submission. If deletion fails, staff are alerted to remove the review copies manually."
                 }
             ]
         }
     ],
     "steps": [
         "Send an image of the piece of paper with your username and today's date written",
-        "Now send a picture of your ID, passport, or Learner's/Driver's license. A birth certificate is not valid for verification. Make sure you have covered all sensitive information except your date of birth.\n\nFor faster verification, you can include your face"
+        "Now send a picture of your ID, passport, or Learner's/Driver's license. A birth certificate is not valid for verification. Cover all sensitive information except your date of birth. Your face is not required."
     ]
 }
