@@ -39,6 +39,14 @@ db.executescript(
     CREATE TABLE IF NOT EXISTS legacyStarboardPosts (
         message_id INTEGER PRIMARY KEY
     );
+
+    CREATE TABLE IF NOT EXISTS youtubeNotifications (
+        channel_id TEXT NOT NULL,
+        webhook_id TEXT NOT NULL,
+        published REAL,
+        latest_video TEXT,
+        PRIMARY KEY (channel_id, webhook_id)
+    );
     """
 )
 db.commit()

@@ -76,6 +76,38 @@ are linked without inline previews. If Discord rejects a video gallery payload,
 the bot tries the embed/link layout once. Existing starboard entries are not
 rewritten by this update.
 
+## YouTube webhook notifications
+
+Adapted from the [webhook-method branch](https://github.com/Stacer-Varien/NextCord-Youtube-Notification-Bot/tree/webhook-method)
+of Stacer-Varien's notifier, originally based on work by AdvicSaha443.
+Use a Discord webhook created in the intended destination channel. Put these
+settings in the private `.env` file and restart Server Utilities.
+
+```dotenv
+YOUTUBE_CHANNEL_ID=UCxxxxxxxxxxxxxxxxxxxxxx
+YOUTUBE_WEBHOOK_URL=https://discord.com/api/webhooks/REPLACE_ID/REPLACE_TOKEN
+# Optional display name and Discord role to notify
+YOUTUBE_CHANNEL_NAME=My channel
+YOUTUBE_ROLE_ID=123456789012345678
+```
+
+Use the 24-character YouTube channel ID beginning with `UC`. Leave the name
+unset to use the feed title. Omit the role ID for silent mentions. Only the
+specified role can be pinged and Discord must allow that role to be mentioned.
+Keep webhook URLs out of Git. To add another subscription, repeat the settings
+with a matching suffix, such as `YOUTUBE_CHANNEL_ID_ORLEANS` and
+`YOUTUBE_WEBHOOK_URL_ORLEANS`. Remove the corresponding channel ID and restart
+to disable a subscription. No channels are enabled by default.
+
+The bot checks public YouTube feeds when ready and every five minutes after
+that. No YouTube API key or separate bot is needed. The first successful check
+for each channel and webhook records the latest upload silently. Later checks
+announce newer entries in order, including Shorts or streams if they appear
+in the feed. Catch-up after downtime is limited to entries still in the feed.
+SQLite stores the channel ID, webhook ID and last confirmed upload details.
+Failed sends retry on the next check. If Discord delivered a message but the
+confirmation was lost, a retry may duplicate it.
+
 ## Verification
 
 ID verification remains optional trusted status and does not automatically

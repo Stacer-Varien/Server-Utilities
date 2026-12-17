@@ -170,7 +170,7 @@ async def check():
                 await bot.setup_hook()
                 assert set(bot.extensions) == {
                     'jishaku', 'shared.error', 'shared.on_message', 'shared.owner',
-                    'shared.stats', 'VHF.on_reaction', 'VHF.verification',
+                    'shared.stats', 'shared.youtube', 'VHF.on_reaction', 'VHF.verification',
                 }
                 assert sync.await_count == 2
                 assert {command.name for command in bot.tree.get_commands(guild=Object(vhf))} == {
