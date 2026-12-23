@@ -74,7 +74,10 @@ def parse_feed(data, channel_id):
 
 
 async def fetch_feed(session, channel_id):
-    async with session.get(FEED_URL, params={"channel_id": channel_id}) as response:
+    # YouTube's channel feed includes Shorts. UULF is the channel's generated
+    # long-form uploads playlist, which excludes Shorts from notifications.
+    uploads_playlist = "UULF" + channel_id[2:]
+    async with session.get(FEED_URL, params={"playlist_id": uploads_playlist}) as response:
         response.raise_for_status()
         return parse_feed(await response.read(), channel_id)
 
